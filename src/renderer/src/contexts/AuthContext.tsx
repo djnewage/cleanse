@@ -20,7 +20,8 @@ import {
   type PortalReason
 } from '../lib/analytics'
 import type { UserData, UsageInfo, UserSubscription } from '../types'
-import { FREE_SONGS_LIMIT, PRO_PRICE_LABEL } from '../types'
+import { FREE_SONGS_LIMIT, PRO_PRICE_LABEL, PRO_YEARLY_PRICE_LABEL } from '../types'
+import type { ProPlan } from '../types'
 
 interface AuthContextType {
   // Auth state
@@ -41,7 +42,7 @@ interface AuthContextType {
   recordUsage: () => Promise<void>
   recordSongsImported: (count: number) => Promise<void>
   recordSongsReady: () => Promise<void>
-  openCheckout: () => Promise<void>
+  openCheckout: (plan?: ProPlan) => Promise<void>
   openCustomerPortal: (reason?: PortalReason) => Promise<void>
 
   // Computed values
@@ -50,6 +51,7 @@ interface AuthContextType {
   songsRemaining: number
   freeSongsLimit: number
   proPriceLabel: string
+  proYearlyPriceLabel: string
 }
 
 const AuthContext = createContext<AuthContextType | null>(null)
@@ -141,6 +143,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
   const [error, setError] = useState<string | null>(null)
   const [freeSongsLimit, setFreeSongsLimit] = useState(FREE_SONGS_LIMIT)
   const [proPriceLabel, setProPriceLabel] = useState(PRO_PRICE_LABEL)
+  const [proYearlyPriceLabel, setProYearlyPriceLabel] = useState(PRO_YEARLY_PRICE_LABEL)
   // Subscription status from the previous Firestore snapshot for this user,
   // so a flip to 'active' can be told apart from simply loading an active user.
   const prevSubStatusRef = useRef<string | null>(null)
@@ -181,6 +184,9 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
           }
           if (typeof data.proPriceLabel === 'string' && data.proPriceLabel) {
             setProPriceLabel(data.proPriceLabel)
+          }
+          if (typeof data.proYearlyPriceLabel === 'string' && data.proYearlyPriceLabel) {
+            setProYearlyPriceLabel(data.proYearlyPriceLabel)
           }
         }
       },
@@ -360,13 +366,14 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
   }, [user])
 
   // Open Stripe Checkout
-  const openCheckout = useCallback(async () => {
+  const openCheckout = useCallback(async (plan: ProPlan = 'monthly') => {
     if (!user) return
 
     try {
-      const result = await createCheckoutSession({})
+      const result = await createCheckoutSession({ plan })
       const subscribed = userData?.subscription.lifetime || userData?.subscription.status === 'active'
       track('checkout_initiated', {
+        plan,
         songs_remaining: subscribed ? -1 : Math.max(0, freeSongsLimit - (userData?.songsProcessed || 0))
       })
       if (result.data.url) {
@@ -425,7 +432,8 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     isSubscribed,
     songsRemaining,
     freeSongsLimit,
-    proPriceLabel
+    proPriceLabel,
+    proYearlyPriceLabel
   }
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

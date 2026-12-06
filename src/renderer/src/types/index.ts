@@ -284,6 +284,11 @@ export const FREE_SONGS_LIMIT: number = 2
 // config/app.proPriceLabel overrides it at runtime, letting the displayed
 // price change without shipping a release.
 export const PRO_PRICE_LABEL = '$9.99/month'
+// Same arrangement for the yearly plan: config/app.proYearlyPriceLabel overrides.
+export const PRO_YEARLY_PRICE_LABEL = '$99/year'
+export const PRO_YEARLY_SAVING_LABEL = '2 months free'
+
+export type ProPlan = 'monthly' | 'yearly'
 
 // The only way a user can reach us. Surfaced from the paywall, the help modal
 // and the feedback form.

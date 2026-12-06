@@ -1,24 +1,38 @@
 import { useCallback, useState } from 'react'
 import { useAuth } from '../contexts/AuthContext'
 import SupportLink from './SupportLink'
+import { PRO_YEARLY_SAVING_LABEL } from '../types'
+import type { ProPlan } from '../types'
 
 interface PaywallModalProps {
   isOpen: boolean
   onClose: () => void
 }
 
-function isAlreadySubscribedError(err: unknown): err is Error {
+function hasErrorCode(err: unknown, code: string): err is Error {
   return (
     err instanceof Error &&
     'code' in err &&
     typeof (err as { code: unknown }).code === 'string' &&
-    (err as { code: string }).code.includes('already-exists')
+    (err as { code: string }).code.includes(code)
   )
 }
 
+function isAlreadySubscribedError(err: unknown): err is Error {
+  return hasErrorCode(err, 'already-exists')
+}
+
 export default function PaywallModal({ isOpen, onClose }: PaywallModalProps): React.JSX.Element | null {
-  const { openCheckout, openCustomerPortal, userData, freeSongsLimit, proPriceLabel, isLoading } =
-    useAuth()
+  const {
+    openCheckout,
+    openCustomerPortal,
+    userData,
+    freeSongsLimit,
+    proPriceLabel,
+    proYearlyPriceLabel,
+    isLoading
+  } = useAuth()
+  const [plan, setPlan] = useState<ProPlan>('monthly')
   const [checkoutLoading, setCheckoutLoading] = useState(false)
   const [portalLoading, setPortalLoading] = useState(false)
   const [checkoutError, setCheckoutError] = useState<string | null>(null)
@@ -28,20 +42,24 @@ export default function PaywallModal({ isOpen, onClose }: PaywallModalProps): Re
     setCheckoutLoading(true)
     setCheckoutError(null)
     try {
-      await openCheckout()
+      await openCheckout(plan)
       // Don't close modal - user needs to complete checkout in browser
     } catch (err) {
       console.error('Checkout error:', err)
       if (isAlreadySubscribedError(err)) {
         setCheckoutError(err.message)
         setCheckoutBlocked(true)
+      } else if (plan === 'yearly' && hasErrorCode(err, 'failed-precondition')) {
+        // The backend has no yearly price configured.
+        setCheckoutError('The yearly plan is not available yet. Choose monthly for now.')
+        setPlan('monthly')
       } else {
         setCheckoutError('Unable to open checkout. Please try again or contact support.')
       }
     } finally {
       setCheckoutLoading(false)
     }
-  }, [openCheckout])
+  }, [openCheckout, plan])
 
   const handleOpenPortal = useCallback(async () => {
     setPortalLoading(true)
@@ -203,9 +221,49 @@ export default function PaywallModal({ isOpen, onClose }: PaywallModalProps): Re
 
             {/* Price, shown before checkout rather than first revealed on Stripe's page */}
             {!checkoutBlocked && (
-              <p className="text-center text-sm text-text-secondary mb-3">
-                <span className="text-text-primary font-medium">{proPriceLabel}</span>
-              </p>
+              <div className="grid grid-cols-2 gap-2 mb-3" role="radiogroup" aria-label="Billing period">
+                {(
+                  [
+                    { value: 'monthly', title: 'Monthly', price: proPriceLabel, note: null },
+                    {
+                      value: 'yearly',
+                      title: 'Yearly',
+                      price: proYearlyPriceLabel,
+                      note: PRO_YEARLY_SAVING_LABEL
+                    }
+                  ] as { value: ProPlan; title: string; price: string; note: string | null }[]
+                ).map((opt) => {
+                  const selected = plan === opt.value
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => setPlan(opt.value)}
+                      disabled={checkoutLoading}
+                      className={`
+                        rounded-lg border px-3 py-2 text-left transition-colors
+                        ${
+                          selected
+                            ? 'border-blue-500 bg-blue-600/10'
+                            : 'border-border bg-elevated/50 hover:border-border-strong'
+                        }
+                      `}
+                    >
+                      <span className="flex items-center justify-between gap-2 text-xs text-text-secondary">
+                        {opt.title}
+                        {opt.note && (
+                          <span className="rounded bg-green-900/40 px-1.5 py-0.5 text-[10px] font-medium text-green-300">
+                            {opt.note}
+                          </span>
+                        )}
+                      </span>
+                      <span className="block text-sm font-medium text-text-primary">{opt.price}</span>
+                    </button>
+                  )
+                })}
+              </div>
             )}
 
             {checkoutBlocked ? (
