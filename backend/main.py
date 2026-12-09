@@ -103,7 +103,9 @@ if not shutil.which('ffprobe'):
             for part in parts[1:]:
                 if part.endswith("Hz"):
                     sample_rate = _re.search(r"(\d+)\s*Hz", part).group(1)
-                elif part.endswith("kb/s"):
+                elif "kb/s" in part:
+                    # Not endswith: the last field often carries a disposition,
+                    # as in "128 kb/s (default)".
                     m = _re.search(r"(\d+)\s*kb/s", part)
                     if m:
                         stream_bitrate = str(int(m.group(1)) * 1000)
@@ -301,6 +303,14 @@ class CensorRequest(BaseModel):
     padding_before_ms: int = 50
     padding_after_ms: int = 250
     output_format: ExportFormat | None = None
+    # Set when `path` is the audio proxy of a video (see media_video.py). The
+    # export then muxes the cleaned audio back into this video's picture, or,
+    # for an audio-only format, takes its tags from here.
+    video_path: str | None = None
+
+
+class PrepareMediaRequest(BaseModel):
+    path: str
 
 
 @app.get("/health")
@@ -761,6 +771,30 @@ async def separate(req: SeparateRequest):
     )
 
 
+@app.post("/prepare-media")
+def prepare_media(req: PrepareMediaRequest):
+    """Build the audio proxy a video is processed through."""
+    import media_video
+    req.path = unquote(req.path)
+    if not os.path.isfile(req.path):
+        raise HTTPException(status_code=400, detail=f"File not found: {req.path}")
+    try:
+        return media_video.prepare(req.path)
+    except media_video.MediaError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+def _same_file(a: str | None, b: str | None) -> bool:
+    if not a or not b:
+        return False
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
 @app.post("/preview")
 def preview(req: CensorRequest):
     """Generate temporary censored preview for reviewing before export."""
@@ -852,10 +886,17 @@ def censor(req: CensorRequest):
     if not req.words:
         raise HTTPException(status_code=400, detail="No words to censor")
 
+    import media_video
+    if req.video_path:
+        req.video_path = unquote(req.video_path)
+        if not os.path.isfile(req.video_path):
+            raise HTTPException(status_code=400, detail=f"File not found: {req.video_path}")
+
     try:
         output_path = req.output_path
         if not output_path:
-            base, ext = os.path.splitext(req.path)
+            # Name the export after the file the user gave us, not its proxy.
+            base, ext = os.path.splitext(req.video_path or req.path)
             if req.output_format:
                 ext = f".{req.output_format}"
             output_path = f"{base}_clean{ext}"
@@ -868,25 +909,69 @@ def censor(req: CensorRequest):
             if existing_ext not in known_exts:
                 output_path = os.path.splitext(output_path)[0] + f".{req.output_format}"
 
-        words_dicts = [w.model_dump() for w in req.words]
+        # The clean file never replaces the original. Every decoder has read the
+        # source into memory by the time we write, so nothing would stop it.
+        if _same_file(output_path, req.path) or _same_file(output_path, req.video_path):
+            raise HTTPException(
+                status_code=400,
+                detail="The clean version can't replace the original file. Choose a different name.",
+            )
 
-        if req.vocals_path and req.accompaniment_path:
-            result_path = censor_audio_vocals_only(
-                req.vocals_path, req.accompaniment_path, words_dicts, output_path,
-                crossfade_ms=req.crossfade_ms,
-                padding_before_ms=req.padding_before_ms,
-                padding_after_ms=req.padding_after_ms,
-                source_path=req.path,
+        words_dicts = [w.model_dump() for w in req.words]
+        as_video = bool(req.video_path) and media_video.is_video_path(output_path)
+        if media_video.is_video_path(output_path) and not req.video_path:
+            raise HTTPException(status_code=400, detail="A video export needs the original video.")
+
+        # For a video, censor to a temporary WAV and mux it into the picture.
+        audio_out = output_path
+        if as_video:
+            import time
+            audio_out = os.path.join(
+                media_video.media_dir(), f"clean_{os.getpid()}_{int(time.time() * 1000)}.wav"
             )
-        else:
-            result_path = censor_audio(
-                req.path, words_dicts, output_path,
-                crossfade_ms=req.crossfade_ms,
-                padding_before_ms=req.padding_before_ms,
-                padding_after_ms=req.padding_after_ms,
-            )
+
+        try:
+            if req.vocals_path and req.accompaniment_path:
+                result_path = censor_audio_vocals_only(
+                    req.vocals_path, req.accompaniment_path, words_dicts, audio_out,
+                    crossfade_ms=req.crossfade_ms,
+                    padding_before_ms=req.padding_before_ms,
+                    padding_after_ms=req.padding_after_ms,
+                    source_path=req.path,
+                )
+            else:
+                result_path = censor_audio(
+                    req.path, words_dicts, audio_out,
+                    crossfade_ms=req.crossfade_ms,
+                    padding_before_ms=req.padding_before_ms,
+                    padding_after_ms=req.padding_after_ms,
+                )
+
+            if as_video:
+                kbps = media_video.probe(req.video_path)["audio_kbps"]
+                result_path = media_video.mux_clean_video(req.video_path, audio_out, output_path, kbps)
+                try:
+                    from tag_preserver import mark_title_clean
+                    mark_title_clean(result_path)
+                except Exception as e:
+                    print(f"[Video] Title marking failed: {e}", file=sys.stderr)
+            elif req.video_path:
+                # Audio-only export of a video: the audio came from the proxy,
+                # the title and artist live in the video.
+                from audio_processor import apply_source_metadata
+                apply_source_metadata(req.video_path, result_path)
+        finally:
+            if as_video and os.path.isfile(audio_out):
+                try:
+                    os.remove(audio_out)
+                except OSError:
+                    pass
 
         return {"output_path": result_path}
+    except HTTPException:
+        raise
+    except media_video.MediaError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

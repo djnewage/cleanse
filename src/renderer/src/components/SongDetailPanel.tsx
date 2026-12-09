@@ -29,6 +29,8 @@ export default function SongDetailPanel({
 }: SongDetailPanelProps): React.JSX.Element {
   const { currentTime, isPlaying, audioRef, seekTo, togglePlayback } = usePlaybackTime()
   const [lyricsExpanded, setLyricsExpanded] = useState(false)
+  // For a video, the picture is drawn here, above the lyrics, by AudioPreview.
+  const [videoSlot, setVideoSlot] = useState<HTMLDivElement | null>(null)
 
   const handleToggleProfanity = (index: number) => {
     onToggleProfanity(song.id, index)
@@ -147,6 +149,9 @@ export default function SongDetailPanel({
           <p className="text-sm text-red-300">{song.errorMessage}</p>
         </div>
       )}
+
+      {/* Video picture: above the lyrics so both can be watched together */}
+      {song.mediaKind === 'video' && showAudioPreview && <div ref={setVideoSlot} data-testid="review-video-slot" />}
 
       {/* Fetched Lyrics Section */}
       {song.lyrics && (song.lyrics.plain || song.lyrics.synced) && (
@@ -287,7 +292,9 @@ export default function SongDetailPanel({
           )}
 
           <AudioPreview
-            originalPath={song.filePath}
+            originalPath={song.audioPath ?? song.filePath}
+            videoPath={song.mediaKind === 'video' ? song.filePath : null}
+            videoSlot={song.mediaKind === 'video' ? videoSlot : null}
             censoredPath={song.previewFilePath || song.censoredFilePath}
             audioRef={audioRef}
             // previewStale flips on click; isGeneratingPreview only after the

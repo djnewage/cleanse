@@ -279,7 +279,7 @@ export default function MusicFolder({
       >
         {!loading && total === 0 ? (
           <div className="px-3 py-8 text-center text-xs text-text-tertiary">
-            {allRows.length === 0 ? 'No audio files found in this folder' : 'No songs match your search'}
+            {allRows.length === 0 ? 'No songs or videos found in this folder' : 'No songs match your search'}
           </div>
         ) : (
           <div style={{ height: total * ROW_H, position: 'relative' }}>

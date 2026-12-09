@@ -225,6 +225,7 @@ export default function WaveformPlayer({
         <div className="flex items-center gap-3 mt-2">
           <button
             onClick={togglePlayPause}
+            aria-label={isPlaying ? 'Pause' : 'Play'}
             className="flex items-center justify-center w-8 h-8 rounded-full bg-muted hover:bg-muted transition-colors text-text-primary"
           >
             {isPlaying ? (

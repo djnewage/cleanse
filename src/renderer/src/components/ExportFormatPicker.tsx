@@ -22,7 +22,7 @@ export default function ExportFormatPicker({
     <div className="flex items-center gap-2">
       <span
         className="text-xs text-text-tertiary cursor-help"
-        title="Audio format for exported files. 'Source' matches the original file's format."
+        title="Format for exported files. 'Source' matches the original: a video stays a video, with its picture untouched. MP3, WAV and FLAC export the audio only."
       >
         Format:
       </span>

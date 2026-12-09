@@ -99,10 +99,17 @@ export interface SongLyrics {
 // Batch Processing Types
 export type SongStatus = 'pending' | 'fetching_lyrics' | 'separating' | 'transcribing' | 'transcribing_vocals' | 'ready' | 'exporting' | 'completed' | 'error'
 
+export type MediaKind = 'audio' | 'video'
+
 export interface SongEntry {
   id: string
+  /** The file the DJ added. For a video, this is the video itself. */
   filePath: string
   fileName: string
+  mediaKind: MediaKind
+  /** Video only: a WAV copy of the audio track, which is what gets separated,
+   *  transcribed, previewed and played. Null until processing builds it. */
+  audioPath: string | null
   status: SongStatus
   words: TranscribedWord[]
   duration: number
@@ -150,6 +157,7 @@ export type BatchAppAction =
   | { type: 'SET_EXPANDED_SONG'; id: string | null }
   | { type: 'START_PROCESSING'; id: string }
   | { type: 'SET_SONG_METADATA'; id: string; metadata: AudioMetadata }
+  | { type: 'SET_SONG_AUDIO_PATH'; id: string; audioPath: string }
   | { type: 'SET_SONG_LYRICS'; id: string; lyrics: SongLyrics | null }
   | { type: 'START_FETCHING_LYRICS'; id: string }
   | { type: 'START_TRANSCRIPTION'; id: string }

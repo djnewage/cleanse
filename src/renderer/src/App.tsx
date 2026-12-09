@@ -13,6 +13,7 @@ import type {
   MusicFolderListing,
   ImportSource
 } from './types'
+import { extensionOf, isVideoFileName } from '../../shared/audioExtensions'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
 import {
   track,
@@ -71,7 +72,25 @@ function fuzzyMatch(word: string, target: string): boolean {
 
 function resolveExportExt(sourceName: string, format: ExportFormat): string {
   if (format !== 'source') return format
-  return sourceName.split('.').pop()?.toLowerCase() || 'mp3'
+  return extensionOf(sourceName) || 'mp3'
+}
+
+/** "Song.mp3" -> "Song_clean.mp3" (or the chosen format). Only the final
+ *  extension is swapped, so "a.mp3 remix.mp3" keeps its first ".mp3". */
+function cleanExportName(fileName: string, format: ExportFormat): string {
+  const dot = fileName.lastIndexOf('.')
+  const stem = dot > 0 ? fileName.slice(0, dot) : fileName
+  return `${stem}_clean.${resolveExportExt(fileName, format)}`
+}
+
+/** What the backend should read audio from: a video's WAV proxy, or the song. */
+function processingPath(song: SongEntry): string {
+  return song.audioPath ?? song.filePath
+}
+
+/** The original video, for videos: the export muxes into it or takes tags from it. */
+function videoPathOf(song: SongEntry): string | undefined {
+  return song.mediaKind === 'video' ? song.filePath : undefined
 }
 
 function applyCustomProfanity(words: TranscribedWord[], customWords: string[]): TranscribedWord[] {
@@ -125,6 +144,8 @@ function reducer(state: BatchAppState, action: BatchAppAction): BatchAppState {
         id: generateId(),
         filePath: s.filePath,
         fileName: s.fileName,
+        mediaKind: isVideoFileName(s.fileName) ? 'video' : 'audio',
+        audioPath: null,
         status: 'pending',
         words: [],
         duration: 0,
@@ -172,6 +193,14 @@ function reducer(state: BatchAppState, action: BatchAppAction): BatchAppState {
 
     case 'START_PROCESSING':
       return { ...state, currentlyProcessingId: action.id }
+
+    case 'SET_SONG_AUDIO_PATH':
+      return {
+        ...state,
+        songs: state.songs.map((s) =>
+          s.id === action.id ? { ...s, audioPath: action.audioPath } : s
+        )
+      }
 
     case 'SET_SONG_METADATA': {
       const song = state.songs.find((s) => s.id === action.id)
@@ -979,7 +1008,7 @@ function MainApp(): React.JSX.Element {
       // A song from the library is readable through the folder; pin it so it
       // still plays after the folder is changed or forgotten.
       window.electronAPI.keepFileAccess(fresh.map((f) => f.path)).catch(() => {})
-      logSongsImported(fresh.length, source)
+      logSongsImported(fresh.length, source, fresh.filter((f) => isVideoFileName(f.name)).length)
       recordSongsImported(fresh.length)
     },
     [recordSongsImported, showImportNotice]
@@ -1014,7 +1043,7 @@ function MainApp(): React.JSX.Element {
             }))
 
             const previewPath = await window.electronAPI.previewAudio({
-              filePath: song.filePath,
+              filePath: processingPath(song),
               censorWords,
               vocalsPath: song.vocalsPath ?? undefined,
               accompanimentPath: song.accompanimentPath ?? undefined,
@@ -1084,7 +1113,7 @@ function MainApp(): React.JSX.Element {
         }))
 
         const previewPath = await window.electronAPI.previewAudio({
-          filePath: song.filePath,
+          filePath: processingPath(song),
           censorWords,
           vocalsPath: song.vocalsPath ?? undefined,
           accompanimentPath: song.accompanimentPath ?? undefined,
@@ -1214,20 +1243,17 @@ function MainApp(): React.JSX.Element {
       detection_source: w.detection_source
     }))
 
-    const baseName = song.fileName
-    const sourceExt = baseName.split('.').pop() || 'mp3'
-    const targetExt = resolveExportExt(baseName, exportFormat)
-    const cleanName = baseName.replace(`.${sourceExt}`, `_clean.${targetExt}`)
+    const cleanName = cleanExportName(song.fileName, exportFormat)
 
     const outputPath = await window.electronAPI.selectOutputPath(cleanName)
     if (!outputPath) return
 
     dispatch({ type: 'START_EXPORT', id: song.id })
-    track('export_started', { count: 1, format: exportFormat, mode: 'single', truncated_by_quota: false })
+    track('export_started', { count: 1, format: exportFormat, mode: 'single', truncated_by_quota: false, video_count: song.mediaKind === 'video' ? 1 : 0 })
 
     try {
       const result = await window.electronAPI.censorAudio(
-        song.filePath,
+        processingPath(song),
         censorWords,
         outputPath,
         song.vocalsPath ?? undefined,
@@ -1235,10 +1261,11 @@ function MainApp(): React.JSX.Element {
         state.crossfadeMs,
         state.paddingMs,
         state.paddingMs,
-        exportFormat === 'source' ? undefined : exportFormat
+        exportFormat === 'source' ? undefined : exportFormat,
+        videoPathOf(song)
       )
       dispatch({ type: 'EXPORT_COMPLETE', id: song.id, outputPath: result.output_path })
-      track('export_completed', { count: 1, failed: 0, format: exportFormat, mode: 'single' })
+      track('export_completed', { count: 1, failed: 0, format: exportFormat, mode: 'single', video_count: song.mediaKind === 'video' ? 1 : 0 })
 
       await recordUsage()
 
@@ -1257,7 +1284,7 @@ function MainApp(): React.JSX.Element {
       console.error('Export failed:', err)
       const message = err instanceof Error ? err.message : String(err)
       track('song_failed', { stage: 'export', error_kind: errorKind(message) })
-      track('export_completed', { count: 0, failed: 1, format: exportFormat, mode: 'single' })
+      track('export_completed', { count: 0, failed: 1, format: exportFormat, mode: 'single', video_count: song.mediaKind === 'video' ? 1 : 0 })
       dispatch({ type: 'SET_SONG_ERROR', id: song.id, message })
     }
   }, [state.songs, state.crossfadeMs, state.paddingMs, exportFormat, checkCanProcess, recordUsage, openPaywall])
@@ -1306,10 +1333,7 @@ function MainApp(): React.JSX.Element {
 
     if (exportableSongs.length === 1) {
       const song = exportableSongs[0]
-      const baseName = song.fileName
-      const sourceExt = baseName.split('.').pop() || 'mp3'
-      const targetExt = resolveExportExt(baseName, exportFormat)
-      const cleanName = baseName.replace(`.${sourceExt}`, `_clean.${targetExt}`)
+      const cleanName = cleanExportName(song.fileName, exportFormat)
       singleOutputPath = await window.electronAPI.selectOutputPath(cleanName)
       if (!singleOutputPath) {
         exportingRef.current = false
@@ -1334,7 +1358,8 @@ function MainApp(): React.JSX.Element {
       count: exportableSongs.length,
       format: exportFormat,
       mode: 'batch',
-      truncated_by_quota: quotaLimited
+      truncated_by_quota: quotaLimited,
+      video_count: exportableSongs.filter((x) => x.mediaKind === 'video').length
     })
 
     let completed = 0
@@ -1353,14 +1378,11 @@ function MainApp(): React.JSX.Element {
           detection_source: w.detection_source
         }))
 
-        const baseName = song.fileName
-        const sourceExt = baseName.split('.').pop() || 'mp3'
-        const targetExt = resolveExportExt(baseName, exportFormat)
-        const cleanName = baseName.replace(`.${sourceExt}`, `_clean.${targetExt}`)
+        const cleanName = cleanExportName(song.fileName, exportFormat)
         const outputPath = singleOutputPath ?? `${outputDir}/${cleanName}`
 
         const result = await window.electronAPI.censorAudio(
-          song.filePath,
+          processingPath(song),
           censorWords,
           outputPath,
           song.vocalsPath ?? undefined,
@@ -1368,7 +1390,8 @@ function MainApp(): React.JSX.Element {
           state.crossfadeMs,
           state.paddingMs,
           state.paddingMs,
-          exportFormat === 'source' ? undefined : exportFormat
+          exportFormat === 'source' ? undefined : exportFormat,
+          videoPathOf(song)
         )
 
         dispatch({ type: 'EXPORT_COMPLETE', id: song.id, outputPath: result.output_path })
@@ -1411,7 +1434,8 @@ function MainApp(): React.JSX.Element {
       count: written,
       failed: exportableSongs.length - written,
       format: exportFormat,
-      mode: 'batch'
+      mode: 'batch',
+      video_count: exportableSongs.filter((x) => x.mediaKind === 'video').length
     })
     exportingRef.current = false
 
@@ -1468,7 +1492,7 @@ function MainApp(): React.JSX.Element {
         <div className="flex items-center justify-between no-drag">
           <div>
             <h1 className="text-xl font-bold">Cleanse <span className="text-xs font-normal text-text-disabled">v{pkg.version}</span></h1>
-            <p className="text-sm text-text-secondary">Batch censor profanity in audio files</p>
+            <p className="text-sm text-text-secondary">Batch censor profanity in songs and videos</p>
           </div>
           <div className="flex items-center gap-3">
             {/* Help button */}

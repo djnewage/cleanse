@@ -7,7 +7,7 @@
 
 import { readdir, stat } from 'fs/promises'
 import { join } from 'path'
-import { isAudioFileName } from '../shared/audioExtensions.ts'
+import { isMediaFileName } from '../shared/audioExtensions.ts'
 
 export const MAX_ENTRIES = 20_000
 export const MAX_DEPTH = 6
@@ -66,7 +66,7 @@ export async function listMusicFolder(dir: string, limits: ListLimits = {}): Pro
           continue
         }
         if (!(await walk(full, depth + 1))) return false
-      } else if (e.isFile() && isAudioFileName(e.name)) {
+      } else if (e.isFile() && isMediaFileName(e.name)) {
         if (pending.length >= maxEntries) {
           result.capped = true
           return false

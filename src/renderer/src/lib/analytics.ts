@@ -34,7 +34,7 @@ const MAX_ENGAGEMENT_MS = 5 * 60 * 1000 // cap so a laptop left open doesn't cou
 
 export type PaywallReason = 'limit_reached' | 'batch_truncated' | 'upgrade_click' | 'billing_issue'
 export type PortalReason = 'manage' | 'past_due' | 'already_exists'
-export type ProcessingStage = 'lyrics' | 'separation' | 'transcription' | 'export'
+export type ProcessingStage = 'prepare' | 'lyrics' | 'separation' | 'transcription' | 'export'
 export type CensorScope = 'global' | 'song' | 'word' | 'word_reset'
 export type ScreenName = 'help' | 'feedback' | 'custom_words' | 'paywall' | 'song_panel'
 export type AuthAction = 'login' | 'sign_up' | 'reset_password'
@@ -49,7 +49,7 @@ export interface EventMap {
   auth_failed: { action: AuthAction; code: string }
   password_reset_requested: NoParams
 
-  songs_imported: { count: number; source: ImportSource }
+  songs_imported: { count: number; source: ImportSource; video_count: number }
   music_folder_set: NoParams
   lyrics_fetched: { source: string; duration_mismatch: boolean; from_tags: boolean }
   separation_completed: { elapsed_ms: number; turbo: boolean }
@@ -78,8 +78,8 @@ export interface EventMap {
   turbo_toggled: { enabled: boolean }
   dual_pass_toggled: { enabled: boolean }
 
-  export_started: { count: number; format: ExportFormat; mode: 'single' | 'batch'; truncated_by_quota: boolean }
-  export_completed: { count: number; failed: number; format: ExportFormat; mode: 'single' | 'batch' }
+  export_started: { count: number; format: ExportFormat; mode: 'single' | 'batch'; truncated_by_quota: boolean; video_count: number }
+  export_completed: { count: number; failed: number; format: ExportFormat; mode: 'single' | 'batch'; video_count: number }
 
   paywall_shown: { reason: PaywallReason; songs_remaining: number }
   checkout_initiated: { songs_remaining: number; plan: 'monthly' | 'yearly' }
@@ -287,7 +287,10 @@ async function send(name: string, params: Record<string, ParamValue>): Promise<v
   try {
     const res = await fetch(ENDPOINT, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      // No Content-Type header, on purpose. A JSON content type makes Chromium
+      // send a CORS preflight, which GA4 answers with 405, so every event from
+      // the packaged app (origin app://.) is blocked before it is sent. A plain
+      // string body is a "simple" request: no preflight, and GA4 parses it the same.
       body: JSON.stringify(body),
       // Survive the window closing mid-request (e.g. logout right before quit).
       keepalive: true
@@ -343,8 +346,8 @@ export function logSignOut(): void {
   track('logout')
 }
 
-export function logSongsImported(count: number, source: ImportSource): void {
-  track('songs_imported', { count, source })
+export function logSongsImported(count: number, source: ImportSource, videoCount = 0): void {
+  track('songs_imported', { count, source, video_count: videoCount })
 }
 
 export function logFeedbackSubmitted(): void {

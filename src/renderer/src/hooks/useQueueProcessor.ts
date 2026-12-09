@@ -75,6 +75,20 @@ export function useQueueProcessor({
       let stage: ProcessingStage = 'separation'
 
       try {
+        // A video is processed through a WAV copy of its audio track; the
+        // picture is only touched again at export. Built here (not at import)
+        // so it runs one at a time and a failure lands on the song like any
+        // other processing error.
+        let audioPath = song.filePath
+        if (song.mediaKind === 'video') {
+          stage = 'prepare'
+          const prepared = await window.electronAPI.prepareMedia(song.filePath)
+          if (isCancelled(songId)) return
+          audioPath = prepared.audio_path
+          dispatch({ type: 'SET_SONG_AUDIO_PATH', id: songId, audioPath })
+          stage = 'separation'
+        }
+
         // Step 1 + 2: Fetch lyrics AND separate vocals in parallel
         // Lyrics fetch is network I/O while separation is CPU/GPU — no conflict
         let plainLyrics: string | undefined
@@ -120,7 +134,7 @@ export function useQueueProcessor({
         dispatch({ type: 'START_SEPARATING', id: songId })
         const separationStartedAt = performance.now()
         const [separationResult] = await Promise.all([
-          window.electronAPI.separateAudio(song.filePath, turboEnabled),
+          window.electronAPI.separateAudio(audioPath, turboEnabled),
           lyricsPromise
         ])
 
@@ -143,7 +157,7 @@ export function useQueueProcessor({
         dispatch({ type: 'START_TRANSCRIPTION', id: songId })
         const transcriptionStartedAt = performance.now()
         const transcriptionResult = await window.electronAPI.transcribeFile(
-          song.filePath,
+          audioPath,
           turboEnabled,
           separationResult.vocals_path,
           plainLyrics,

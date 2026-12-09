@@ -85,8 +85,12 @@ export interface ElectronAPI {
     crossfadeMs?: number,
     paddingBeforeMs?: number,
     paddingAfterMs?: number,
-    outputFormat?: string
+    outputFormat?: string,
+    videoPath?: string
   ) => Promise<{ output_path: string }>
+  prepareMedia: (
+    path: string
+  ) => Promise<{ audio_path: string; has_video: boolean; audio_kbps: number | null }>
   getBackendStatus: () => Promise<{ ready: boolean }>
   getDeviceInfo: () => Promise<DeviceInfo>
   warmupModel: () => Promise<{ status: string }>
@@ -196,8 +200,10 @@ const electronAPI: ElectronAPI = {
     outputFormat?: string
   }) => ipcRenderer.invoke('preview-audio', args),
 
-  censorAudio: (path: string, words: CensorWord[], outputPath?: string, vocalsPath?: string, accompanimentPath?: string, crossfadeMs?: number, paddingBeforeMs?: number, paddingAfterMs?: number, outputFormat?: string) =>
-    ipcRenderer.invoke('censor-audio', path, words, outputPath, vocalsPath, accompanimentPath, crossfadeMs, paddingBeforeMs, paddingAfterMs, outputFormat),
+  censorAudio: (path: string, words: CensorWord[], outputPath?: string, vocalsPath?: string, accompanimentPath?: string, crossfadeMs?: number, paddingBeforeMs?: number, paddingAfterMs?: number, outputFormat?: string, videoPath?: string) =>
+    ipcRenderer.invoke('censor-audio', path, words, outputPath, vocalsPath, accompanimentPath, crossfadeMs, paddingBeforeMs, paddingAfterMs, outputFormat, videoPath),
+
+  prepareMedia: (path: string) => ipcRenderer.invoke('prepare-media', path),
 
   getBackendStatus: () => ipcRenderer.invoke('get-backend-status'),
 

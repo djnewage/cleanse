@@ -46,7 +46,7 @@ SKIP_KEYS = {"tlen"}
 
 _ID3_EXTS = {"mp3", "aiff", "aif", "wav"}
 _FLAC_EXTS = {"flac"}
-_MP4_EXTS = {"m4a", "mp4"}
+_MP4_EXTS = {"m4a", "mp4", "m4v"}
 
 TAG_PASSTHROUGH_EXTS = _ID3_EXTS | _FLAC_EXTS | _MP4_EXTS
 
