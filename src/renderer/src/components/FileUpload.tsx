@@ -1,6 +1,10 @@
 import { useCallback, useState } from 'react'
 import type { ImportSource } from '../types'
-import { AUDIO_EXTENSIONS_LABEL, isAudioFileName } from '../../../shared/audioExtensions'
+import {
+  AUDIO_EXTENSIONS_LABEL,
+  VIDEO_EXTENSIONS_LABEL,
+  isMediaFileName
+} from '../../../shared/audioExtensions'
 import { LIBRARY_DRAG_TYPE } from '../lib/library'
 
 interface FileUploadProps {
@@ -73,7 +77,7 @@ export default function FileUpload({
 
       for (let i = 0; i < droppedFiles.length; i++) {
         const file = droppedFiles[i]
-        if (isAudioFileName(file.name)) {
+        if (isMediaFileName(file.name)) {
           const filePath = window.electronAPI.getPathForFile(file)
           if (filePath) {
             validFiles.push({ path: filePath, name: file.name })
@@ -103,7 +107,7 @@ export default function FileUpload({
     >
       <div className="text-4xl mb-3">🎵</div>
       <p className="text-lg font-medium mb-1">
-        {disabled ? 'Waiting for backend...' : 'Drop audio files here'}
+        {disabled ? 'Waiting for backend...' : 'Drop songs or videos here'}
       </p>
       <p className="text-sm opacity-60">
         {disabled
@@ -113,6 +117,7 @@ export default function FileUpload({
             : 'or click to browse • Select multiple files'}
       </p>
       <p className="text-xs opacity-40 mt-2">{AUDIO_EXTENSIONS_LABEL}</p>
+      <p className="text-xs opacity-40">Video: {VIDEO_EXTENSIONS_LABEL}</p>
       {library === 'none' && !disabled && (
         <button
           onClick={(e) => {

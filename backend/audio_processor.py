@@ -68,6 +68,9 @@ _MIN_SOURCE_BITRATE_KBPS = 96
 # cover embedding is unreliable via stream copy, so they are intentionally skipped.
 _SUPPORTED_META_FORMATS = {"mp3", "flac", "m4a", "mp4"}
 
+# Output extension -> pydub export format. Anything unknown is written as MP3.
+_EXPORT_FORMAT_MAP = {"mp3": "mp3", "wav": "wav", "ogg": "ogg", "m4a": "mp4", "flac": "flac", "aiff": "aiff", "aif": "aiff"}
+
 
 
 
@@ -323,11 +326,18 @@ def _copy_metadata(source_path: str | None, output_path: str, out_format: str) -
         "-i", output_path,    # input 0: the cleaned audio we just wrote
         "-i", source_path,    # input 1: original, for metadata + cover art
         "-map", "0:a",        # keep the cleaned audio
-        "-map", "1:v:0?",     # optional cover-art stream from the source
+    ]
+    # A video source's first video stream is the picture, not cover art. Mapping
+    # it would embed an H.264 stream in an MP3 as if it were artwork.
+    from media_video import is_video_path
+    if not is_video_path(source_path):
+        cmd += ["-map", "1:v:0?"]  # optional cover-art stream from the source
+    cmd += [
         "-c", "copy",         # no re-encode
         "-map_metadata", "1", # copy all container tags from the source
-        "-disposition:v:0", "attached_pic",
     ]
+    if not is_video_path(source_path):
+        cmd += ["-disposition:v:0", "attached_pic"]
     if out_format == "mp3":
         # -write_xing keeps the LAME/Xing gapless header through the remux. DJ
         # software uses its encoder-delay fields to line playback up, so losing
@@ -363,8 +373,7 @@ def _export(audio: AudioSegment, output_path: str, source_path: str | None = Non
             bitrate. Falls back to a high-quality default if unavailable.
     """
     ext = os.path.splitext(output_path)[1].lower().lstrip(".")
-    format_map = {"mp3": "mp3", "wav": "wav", "ogg": "ogg", "m4a": "mp4", "flac": "flac", "aiff": "aiff", "aif": "aiff"}
-    out_format = format_map.get(ext, "mp3")
+    out_format = _EXPORT_FORMAT_MAP.get(ext, "mp3")
 
     kwargs: dict = {"format": out_format}
     if out_format in _LOSSY_FORMATS:
@@ -374,6 +383,19 @@ def _export(audio: AudioSegment, output_path: str, source_path: str | None = Non
         kwargs["bitrate"] = f"{target_kbps}k"
 
     audio.export(output_path, **kwargs)
+    apply_source_metadata(source_path, output_path)
+    return output_path
+
+
+def apply_source_metadata(source_path: str | None, output_path: str) -> None:
+    """Carry tags, cover art and DJ data from `source_path` onto an export.
+
+    Called by `_export` for every export. Also called directly for an
+    audio-only export of a video, where the audio was decoded from a WAV proxy
+    (no tags) but the title and artist live in the video file.
+    """
+    ext = os.path.splitext(output_path)[1].lower().lstrip(".")
+    out_format = _EXPORT_FORMAT_MAP.get(ext, "mp3")
     _copy_metadata(source_path, output_path, out_format)
 
     # Carry DJ cue points / beatgrids that ffmpeg's muxers drop. Must run AFTER
@@ -393,8 +415,6 @@ def _export(audio: AudioSegment, output_path: str, source_path: str | None = Non
         mark_title_clean(output_path)
     except Exception as e:
         print(f"[AudioProcessor] Title marking failed: {e}", file=sys.stderr)
-
-    return output_path
 
 
 def _build_censor_regions(

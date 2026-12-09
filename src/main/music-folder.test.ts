@@ -44,6 +44,19 @@ describe('listMusicFolder', () => {
     assert.deepEqual(listing.files.map((f) => f.name), ['real.mp3'])
   })
 
+  it('lists videos alongside songs', async () => {
+    await file(join(root, 'Song.mp3'))
+    await file(join(root, 'Clip.MP4'))
+    await file(join(root, 'videos', 'Other.mov'))
+    await file(join(root, 'videos', 'Third.m4v'))
+    await file(join(root, 'videos', 'notes.mkv'))
+    const listing = await listMusicFolder(root)
+    assert.deepEqual(
+      listing.files.map((f) => f.name).sort(),
+      ['Clip.MP4', 'Other.mov', 'Song.mp3', 'Third.m4v']
+    )
+  })
+
   it('does not follow symlinks out of the library', async () => {
     const outside = join(root, '..', 'cleanse-music-outside-' + Date.now())
     await file(join(outside, 'secret.mp3'))

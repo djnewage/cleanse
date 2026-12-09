@@ -203,7 +203,7 @@ export default function PaywallModal({ isOpen, onClose }: PaywallModalProps): Re
                 </li>
                 <li className="flex items-center gap-2">
                   <span className="text-green-400">✓</span>
-                  Export as MP3, WAV or FLAC at source quality
+                  Export as MP3, WAV, FLAC or video at source quality
                 </li>
                 <li className="flex items-center gap-2">
                   <span className="text-green-400">✓</span>

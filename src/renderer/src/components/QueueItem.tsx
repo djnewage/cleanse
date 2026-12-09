@@ -84,6 +84,11 @@ export default function QueueItem({
               : song.fileName}
           </p>
           <div className="flex items-center gap-3 text-xs text-text-tertiary">
+            {song.mediaKind === 'video' && (
+              <span className="rounded bg-badge-info-bg px-1.5 py-0.5 text-[10px] font-medium text-badge-info-text">
+                Video
+              </span>
+            )}
             {song.metadata?.artist && song.metadata?.title && (
               <span className="truncate max-w-[200px]" title={song.fileName}>{song.fileName}</span>
             )}
@@ -126,7 +131,11 @@ export default function QueueItem({
               }}
               className="px-2 py-1 text-xs bg-blue-600 text-white hover:bg-blue-500 rounded font-medium transition-colors"
             >
-              {exportFormat === 'source' ? 'Export' : `Export · ${exportFormat.toUpperCase()}`}
+              {exportFormat === 'source'
+                ? song.mediaKind === 'video'
+                  ? 'Export video'
+                  : 'Export'
+                : `Export · ${exportFormat.toUpperCase()}`}
             </button>
           )}
           {song.status === 'error' && (

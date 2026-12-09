@@ -1,3 +1,4 @@
+import { isVideoFileName } from '../../../shared/audioExtensions'
 import { useState } from 'react'
 import type { HistoryEntry } from '../types'
 
@@ -68,12 +69,21 @@ export default function HistoryItem({ entry, onDelete }: HistoryItemProps): Reac
       </button>
       {expanded && (
         <div className="px-4 pb-3 border-t border-border/50">
-          <audio
-            controls
-            preload="auto"
-            className="w-full mt-2"
-            src={`media://${encodeURIComponent(entry.censoredFilePath)}`}
-          />
+          {isVideoFileName(entry.censoredFilePath) ? (
+            <video
+              controls
+              preload="metadata"
+              className="w-full max-h-72 mt-2 rounded bg-black"
+              src={`media://${encodeURIComponent(entry.censoredFilePath)}`}
+            />
+          ) : (
+            <audio
+              controls
+              preload="auto"
+              className="w-full mt-2"
+              src={`media://${encodeURIComponent(entry.censoredFilePath)}`}
+            />
+          )}
         </div>
       )}
     </div>

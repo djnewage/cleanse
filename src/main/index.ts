@@ -52,14 +52,22 @@ import { getHistory, addHistoryEntry, deleteHistoryEntry } from './history-store
 import { getSettings, updateSettings } from './settings-store'
 import { listMusicFolder, MAX_ENTRIES, MAX_DEPTH } from './music-folder'
 import { createFileAccess, FileAccessError, mediaUrlToPath } from './file-access'
-import { AUDIO_EXTENSIONS } from '../shared/audioExtensions'
+import {
+  AUDIO_EXTENSIONS,
+  MEDIA_EXTENSIONS,
+  VIDEO_EXTENSIONS,
+  extensionOf,
+  isVideoFileName
+} from '../shared/audioExtensions'
 
 // Which files the renderer may read (see file-access.ts). The app's own temp
 // folders are always in; the music folder joins when the DJ picks one; every
 // dropped, picked or exported file is granted one at a time.
 const PREVIEW_DIR = join(tmpdir(), 'cleanse-preview')
 const STEMS_DIR = join(tmpdir(), 'cleanse-separated')
-const fileAccess = createFileAccess([PREVIEW_DIR, STEMS_DIR])
+// Audio proxies of imported videos (backend/media_video.py writes them).
+const MEDIA_DIR = join(tmpdir(), 'cleanse-media')
+const fileAccess = createFileAccess([PREVIEW_DIR, STEMS_DIR, MEDIA_DIR])
 
 function refused(what: string): FileAccessError {
   const err = new FileAccessError(what)
@@ -190,7 +198,11 @@ ipcMain.handle('select-audio-file', async () => {
   if (!mainWindow) return null
   const result = await dialog.showOpenDialog(mainWindow, {
     properties: ['openFile'],
-    filters: [{ name: 'Audio Files', extensions: [...AUDIO_EXTENSIONS] }]
+    filters: [
+      { name: 'Audio & Video', extensions: [...MEDIA_EXTENSIONS] },
+      { name: 'Audio', extensions: [...AUDIO_EXTENSIONS] },
+      { name: 'Video', extensions: [...VIDEO_EXTENSIONS] }
+    ]
   })
   if (result.canceled || result.filePaths.length === 0) return null
   await fileAccess.grant(result.filePaths)
@@ -201,7 +213,11 @@ ipcMain.handle('select-audio-files', async () => {
   if (!mainWindow) return []
   const result = await dialog.showOpenDialog(mainWindow, {
     properties: ['openFile', 'multiSelections'],
-    filters: [{ name: 'Audio Files', extensions: [...AUDIO_EXTENSIONS] }]
+    filters: [
+      { name: 'Audio & Video', extensions: [...MEDIA_EXTENSIONS] },
+      { name: 'Audio', extensions: [...AUDIO_EXTENSIONS] },
+      { name: 'Video', extensions: [...VIDEO_EXTENSIONS] }
+    ]
   })
   if (result.canceled || result.filePaths.length === 0) return []
   await fileAccess.grant(result.filePaths)
@@ -274,9 +290,11 @@ ipcMain.handle('select-output-path', async (_event, defaultName: string) => {
   const result = await dialog.showSaveDialog(mainWindow, {
     // Open in the remembered export folder; the DJ can still pick another.
     defaultPath: exportFolder ? join(exportFolder, defaultName) : defaultName,
-    filters: [
-      { name: 'Audio Files', extensions: ['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aiff'] }
-    ]
+    // Offer the format the export is about to be written in first, so the OS
+    // dialog does not tack a second extension onto a video's name.
+    filters: isVideoFileName(defaultName)
+      ? [{ name: 'Video', extensions: [extensionOf(defaultName)] }]
+      : [{ name: 'Audio Files', extensions: ['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aiff'] }]
   })
   if (result.canceled || !result.filePath) return null
   await fileAccess.grant([result.filePath]) // history plays the edit from here
@@ -307,6 +325,28 @@ ipcMain.handle('warmup-model', async () => {
     throw new Error(`Model warmup failed: ${msg}`)
   } finally {
     setModelDownloadProgressCallback(null)
+  }
+})
+
+// A video is processed through a WAV copy of its audio track. This builds it
+// and hands back where it is; the renderer uses that path for everything but
+// the final export.
+ipcMain.handle('prepare-media', async (_event, filePath: string) => {
+  await ensureFileExists(filePath)
+  try {
+    const resp = await fetchBackend('/prepare-media', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: filePath })
+    })
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}))
+      throw new Error(typeof err.detail === 'string' ? err.detail : 'Could not read this video')
+    }
+    return (await resp.json()) as { audio_path: string; has_video: boolean; audio_kbps: number | null }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    throw new Error(`Video error: ${await describeBackendError(msg)}`)
   }
 })
 
@@ -497,11 +537,16 @@ ipcMain.handle(
     crossfadeMs?: number,
     paddingBeforeMs?: number,
     paddingAfterMs?: number,
-    outputFormat?: string
+    outputFormat?: string,
+    videoPath?: string
   ) => {
     await ensureFileExists(filePath)
+    if (videoPath) await ensureFileExists(videoPath)
     try {
       const body: Record<string, unknown> = { path: filePath, words, output_path: outputPath }
+      if (videoPath) {
+        body.video_path = videoPath
+      }
       if (vocalsPath && accompanimentPath) {
         body.vocals_path = vocalsPath
         body.accompaniment_path = accompanimentPath
@@ -699,7 +744,12 @@ function getAudioMimeType(filePath: string): string {
     '.aac': 'audio/aac',
     '.wma': 'audio/x-ms-wma',
     '.aiff': 'audio/aiff',
-    '.aif': 'audio/aiff'
+    '.aif': 'audio/aiff',
+    // MOV is served as MP4 on purpose: Chromium refuses video/quicktime but
+    // plays the H.264 + AAC inside most MOVs when told it is MP4.
+    '.mp4': 'video/mp4',
+    '.m4v': 'video/mp4',
+    '.mov': 'video/mp4'
   }
   return mimeTypes[ext] || 'application/octet-stream'
 }
@@ -905,6 +955,15 @@ app.on('before-quit', () => {
       rmSync(PREVIEW_DIR, { recursive: true, force: true })
     } catch (err) {
       console.error('[Main] Failed to cleanup preview directory:', err)
+    }
+  }
+
+  // Audio proxies are rebuilt on import and are ~10 MB per minute of video.
+  if (existsSync(MEDIA_DIR)) {
+    try {
+      rmSync(MEDIA_DIR, { recursive: true, force: true })
+    } catch (err) {
+      console.error('[Main] Failed to cleanup media directory:', err)
     }
   }
 })
