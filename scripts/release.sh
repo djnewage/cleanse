@@ -130,11 +130,15 @@ echo ""
 # Create the release (upload DMGs for manual download + ZIPs for auto-update + metadata)
 echo "Creating GitHub release $TAG..."
 NOTES="${RELEASE_NOTES:-Bug fixes and improvements.}"
+# RELEASE_DRAFT=1 uploads everything as a draft: nothing reaches users or the
+# website until the draft is published (gh release edit "$TAG" --draft=false).
+# Use it to add the Windows assets first, so both platforms go live together.
 gh release create "$TAG" \
+  ${RELEASE_DRAFT:+--draft} \
   --title "$TAG" \
   --notes "$NOTES" \
   $DMG_FILES $ZIP_FILES dist/latest-mac.yml
 
 echo ""
-echo "Release $TAG published!"
+if [ -n "$RELEASE_DRAFT" ]; then echo "Release $TAG uploaded as a DRAFT (not live yet)."; else echo "Release $TAG published!"; fi
 echo "https://github.com/djnewage/cleanse/releases/tag/$TAG"
