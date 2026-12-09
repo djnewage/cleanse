@@ -287,7 +287,10 @@ async function send(name: string, params: Record<string, ParamValue>): Promise<v
   try {
     const res = await fetch(ENDPOINT, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      // No Content-Type header, on purpose. A JSON content type makes Chromium
+      // send a CORS preflight, which GA4 answers with 405, so every event from
+      // the packaged app (origin app://.) is blocked before it is sent. A plain
+      // string body is a "simple" request: no preflight, and GA4 parses it the same.
       body: JSON.stringify(body),
       // Survive the window closing mid-request (e.g. logout right before quit).
       keepalive: true
