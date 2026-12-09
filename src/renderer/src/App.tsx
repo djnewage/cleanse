@@ -14,6 +14,7 @@ import type {
   ImportSource
 } from './types'
 import { extensionOf, isVideoFileName } from '../../shared/audioExtensions'
+import { CENSOR_SETTINGS_KEY, parseCensorSettings } from '../../shared/censorSettings'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
 import {
   track,
@@ -638,7 +639,36 @@ function reducer(state: BatchAppState, action: BatchAppAction): BatchAppState {
 }
 
 function MainApp(): React.JSX.Element {
-  const [state, dispatch] = useReducer(reducer, initialState)
+  // The censor controls start from what the DJ last chose, not the factory defaults.
+  const [state, dispatch] = useReducer(reducer, initialState, (base): BatchAppState => {
+    let raw: string | null = null
+    try {
+      raw = localStorage.getItem(CENSOR_SETTINGS_KEY)
+    } catch { /* ignore */ }
+    const saved = parseCensorSettings(raw)
+    return {
+      ...base,
+      globalDefaultCensorType: saved.censorType,
+      crossfadeMs: saved.crossfadeMs,
+      paddingMs: saved.paddingMs
+    }
+  })
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        CENSOR_SETTINGS_KEY,
+        JSON.stringify({
+          censorType: state.globalDefaultCensorType,
+          crossfadeMs: state.crossfadeMs,
+          paddingMs: state.paddingMs
+        })
+      )
+    } catch { /* ignore quota errors */ }
+    // Debounced so dragging a slider doesn't flush on every step.
+    const flush = setTimeout(() => void window.electronAPI.flushStorage?.().catch(() => {}), 400)
+    return () => clearTimeout(flush)
+  }, [state.globalDefaultCensorType, state.crossfadeMs, state.paddingMs])
   const exportingRef = useRef(false)
   const generationRequestRef = useRef<number>(0)
   const [showPaywall, setShowPaywall] = useState(false)

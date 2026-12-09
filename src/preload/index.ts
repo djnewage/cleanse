@@ -91,6 +91,8 @@ export interface ElectronAPI {
   prepareMedia: (
     path: string
   ) => Promise<{ audio_path: string; has_video: boolean; audio_kbps: number | null }>
+  /** Write pending localStorage changes to disk now rather than seconds later. */
+  flushStorage: () => Promise<void>
   getBackendStatus: () => Promise<{ ready: boolean }>
   getDeviceInfo: () => Promise<DeviceInfo>
   warmupModel: () => Promise<{ status: string }>
@@ -204,6 +206,8 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.invoke('censor-audio', path, words, outputPath, vocalsPath, accompanimentPath, crossfadeMs, paddingBeforeMs, paddingAfterMs, outputFormat, videoPath),
 
   prepareMedia: (path: string) => ipcRenderer.invoke('prepare-media', path),
+
+  flushStorage: () => ipcRenderer.invoke('flush-storage'),
 
   getBackendStatus: () => ipcRenderer.invoke('get-backend-status'),
 
