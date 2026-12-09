@@ -646,8 +646,14 @@ function MainApp(): React.JSX.Element {
       raw = localStorage.getItem(CENSOR_SETTINGS_KEY)
     } catch { /* ignore */ }
     const saved = parseCensorSettings(raw)
+    let customWords: string[] = []
+    try {
+      const parsed: unknown = JSON.parse(localStorage.getItem('cleanse-custom-words') ?? '[]')
+      if (Array.isArray(parsed)) customWords = parsed.filter((w): w is string => typeof w === 'string')
+    } catch { /* ignore parse errors */ }
     return {
       ...base,
+      customProfanityWords: customWords,
       globalDefaultCensorType: saved.censorType,
       crossfadeMs: saved.crossfadeMs,
       paddingMs: saved.paddingMs
@@ -846,20 +852,15 @@ function MainApp(): React.JSX.Element {
     onSongReady: recordSongsReady
   })
 
-  // Load custom profanity words from localStorage
+  // Save custom profanity words to localStorage. They are loaded in the
+  // reducer's initializer above: loading them in an effect let this effect
+  // write an empty list first, which could wipe the saved words.
   useEffect(() => {
     try {
-      const saved = localStorage.getItem('cleanse-custom-words')
-      if (saved) {
-        const words = JSON.parse(saved) as string[]
-        if (Array.isArray(words)) dispatch({ type: 'SET_CUSTOM_WORDS', words })
-      }
-    } catch { /* ignore parse errors */ }
-  }, [])
-
-  // Save custom profanity words to localStorage
-  useEffect(() => {
-    localStorage.setItem('cleanse-custom-words', JSON.stringify(state.customProfanityWords))
+      localStorage.setItem('cleanse-custom-words', JSON.stringify(state.customProfanityWords))
+    } catch { /* ignore quota errors */ }
+    const flush = setTimeout(() => void window.electronAPI.flushStorage?.().catch(() => {}), 400)
+    return () => clearTimeout(flush)
   }, [state.customProfanityWords])
 
   // Listen for backend status updates
