@@ -36,6 +36,7 @@ import UserMenu from './components/UserMenu'
 import UsageIndicator from './components/UsageIndicator'
 import PaywallModal from './components/PaywallModal'
 import FeedbackModal from './components/FeedbackModal'
+import SettingsModal from './components/SettingsModal'
 import UpdateModal from './components/UpdateModal'
 import TurboToggle from './components/TurboToggle'
 import DualPassToggle from './components/DualPassToggle'
@@ -681,6 +682,7 @@ function MainApp(): React.JSX.Element {
   const [showFeedback, setShowFeedback] = useState(false)
   const [showHelp, setShowHelp] = useState(false)
   const [showCustomWords, setShowCustomWords] = useState(false)
+  const [showSettings, setShowSettings] = useState(false)
   const [updateState, setUpdateState] = useState<{
     show: boolean
     version: string
@@ -1582,6 +1584,18 @@ function MainApp(): React.JSX.Element {
               Custom Words{state.customProfanityWords.length > 0 ? ` (${state.customProfanityWords.length})` : ''}
             </button>
 
+            {/* Censor defaults */}
+            <button
+              onClick={() => {
+                track('screen_view', { screen_name: 'settings' })
+                setShowSettings(true)
+              }}
+              className="text-xs text-text-tertiary hover:text-text-primary transition-colors px-2 py-1 rounded hover:bg-muted"
+              title="Default censor, censor range and crossfade"
+            >
+              Settings
+            </button>
+
             {/* Theme toggle */}
             <ThemeToggle />
 
@@ -1765,6 +1779,18 @@ function MainApp(): React.JSX.Element {
 
       {/* Feedback modal */}
       <FeedbackModal isOpen={showFeedback} onClose={() => setShowFeedback(false)} />
+
+      <SettingsModal
+        isOpen={showSettings}
+        onClose={() => setShowSettings(false)}
+        censorType={state.globalDefaultCensorType}
+        onSetCensorType={handleSetGlobalCensorType}
+        crossfadeMs={state.crossfadeMs}
+        onSetCrossfadeMs={(ms) => dispatch({ type: 'SET_CROSSFADE_MS', ms })}
+        paddingMs={state.paddingMs}
+        onSetPaddingMs={(ms) => dispatch({ type: 'SET_PADDING_MS', ms })}
+        disabled={isProcessing}
+      />
 
       {/* Paywall modal */}
       <PaywallModal isOpen={showPaywall} onClose={() => setShowPaywall(false)} />
