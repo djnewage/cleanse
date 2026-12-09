@@ -51,7 +51,7 @@ export const canProcessSong = httpsCallable<void, {
 }>(functions, 'canProcessSong')
 
 export const createCheckoutSession = httpsCallable<
-  { successUrl?: string; cancelUrl?: string },
+  { successUrl?: string; cancelUrl?: string; plan?: 'monthly' | 'yearly' },
   { sessionId: string; url: string }
 >(functions, 'createCheckoutSession')
 

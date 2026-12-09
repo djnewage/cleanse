@@ -82,7 +82,7 @@ export interface EventMap {
   export_completed: { count: number; failed: number; format: ExportFormat; mode: 'single' | 'batch' }
 
   paywall_shown: { reason: PaywallReason; songs_remaining: number }
-  checkout_initiated: { songs_remaining: number }
+  checkout_initiated: { songs_remaining: number; plan: 'monthly' | 'yearly' }
   portal_opened: { reason: PortalReason }
   purchase: {
     value: number

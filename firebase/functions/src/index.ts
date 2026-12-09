@@ -10,6 +10,10 @@ const db = admin.firestore();
 const stripeSecretKey = defineSecret('STRIPE_SECRET_KEY');
 const stripeWebhookSecret = defineSecret('STRIPE_WEBHOOK_SECRET');
 const stripePriceId = defineString('STRIPE_PRICE_ID');
+// Optional: until it is set, yearly checkout is refused and monthly is untouched.
+const stripeYearlyPriceId = defineString('STRIPE_YEARLY_PRICE_ID', { default: '' });
+
+type Plan = 'monthly' | 'yearly';
 
 // Initialize Stripe
 const getStripe = () => {
@@ -208,6 +212,16 @@ export const createCheckoutSession = functions.runWith({ secrets: [stripeSecretK
 
   const userData = userDoc.data() as UserDoc;
 
+  // Releases from before the yearly plan send no plan and mean monthly.
+  const plan: Plan = data?.plan === 'yearly' ? 'yearly' : 'monthly';
+  const priceId = plan === 'yearly' ? stripeYearlyPriceId.value() : stripePriceId.value();
+  if (!priceId) {
+    throw new functions.https.HttpsError(
+      'failed-precondition',
+      plan === 'yearly' ? 'The yearly plan is not available yet.' : 'Stripe price not configured'
+    );
+  }
+
   // Get or create Stripe customer
   let customerId = userData.subscription.stripeCustomerId;
 
@@ -247,10 +261,23 @@ export const createCheckoutSession = functions.runWith({ secrets: [stripeSecretK
       customer: customerId,
       limit: 10
     });
-    const inFlight = recent.data.find((s) => s.status === 'open' && s.url);
+    const open = recent.data.filter((s) => s.status === 'open' && s.url);
+    const sessionPlan = (s: Stripe.Checkout.Session): Plan =>
+      s.metadata?.plan === 'yearly' ? 'yearly' : 'monthly';
+    const inFlight = open.find((s) => sessionPlan(s) === plan);
     if (inFlight?.url) {
       console.log(`Reusing in-flight checkout session ${inFlight.id} for user ${uid}`);
       return { sessionId: inFlight.id, url: inFlight.url };
+    }
+    // They opened checkout for one plan and then picked the other. Close the
+    // first so the two cannot both be paid, which is the double subscription
+    // this whole block exists to prevent.
+    for (const stale of open) {
+      try {
+        await stripe.checkout.sessions.expire(stale.id);
+      } catch (err) {
+        console.warn(`Could not expire checkout session ${stale.id} for user ${uid}`, err);
+      }
     }
   }
 
@@ -273,11 +300,6 @@ export const createCheckoutSession = functions.runWith({ secrets: [stripeSecretK
   }
 
   // Create checkout session
-  const priceId = stripePriceId.value();
-  if (!priceId) {
-    throw new functions.https.HttpsError('failed-precondition', 'Stripe price not configured');
-  }
-
   const session = await stripe.checkout.sessions.create(
     {
       customer: customerId,
@@ -291,12 +313,17 @@ export const createCheckoutSession = functions.runWith({ secrets: [stripeSecretK
       mode: 'subscription',
       success_url: data.successUrl || 'cleanse://subscription-success',
       cancel_url: data.cancelUrl || 'cleanse://subscription-canceled',
-      metadata: { firebaseUid: uid }
+      metadata: { firebaseUid: uid, plan }
     },
     // Catches the sub-second double-fire the in-flight lookup above can still
     // miss, since a session created milliseconds earlier may not be listed yet.
     // Stripe replays the original response for 24h against the same key.
-    { idempotencyKey: `cleanse:checkout:${uid}:${existingCount}` }
+    // The plan is part of the key: replaying a key with a different price is an
+    // error in Stripe, not a replay. Monthly keeps the key it always had.
+    {
+      idempotencyKey:
+        `cleanse:checkout:${uid}:${existingCount}` + (plan === 'yearly' ? ':yearly' : '')
+    }
   );
 
   return { sessionId: session.id, url: session.url };
