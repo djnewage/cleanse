@@ -1,5 +1,5 @@
 import * as Sentry from '@sentry/electron/main'
-import { app, shell, BrowserWindow, ipcMain, dialog, protocol } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, dialog, protocol, session } from 'electron'
 
 // Errors that originate from user-facing file-state checks (file moved, renamed,
 // missing volume) are surfaced to the user as friendly toasts; reporting them
@@ -946,7 +946,15 @@ app.whenReady().then(async () => {
   })
 })
 
+// Chromium writes localStorage to disk lazily (several seconds later), so a
+// setting changed right before quitting could be lost. The renderer asks for a
+// flush after saving one.
+ipcMain.handle('flush-storage', () => {
+  session.defaultSession.flushStorageData()
+})
+
 app.on('before-quit', () => {
+  session.defaultSession.flushStorageData()
   stopPythonBackend()
 
   // Clean up preview directory

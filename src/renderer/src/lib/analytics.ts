@@ -36,7 +36,7 @@ export type PaywallReason = 'limit_reached' | 'batch_truncated' | 'upgrade_click
 export type PortalReason = 'manage' | 'past_due' | 'already_exists'
 export type ProcessingStage = 'prepare' | 'lyrics' | 'separation' | 'transcription' | 'export'
 export type CensorScope = 'global' | 'song' | 'word' | 'word_reset'
-export type ScreenName = 'help' | 'feedback' | 'custom_words' | 'paywall' | 'song_panel'
+export type ScreenName = 'help' | 'feedback' | 'custom_words' | 'settings' | 'paywall' | 'song_panel'
 export type AuthAction = 'login' | 'sign_up' | 'reset_password'
 
 type NoParams = Record<never, never>

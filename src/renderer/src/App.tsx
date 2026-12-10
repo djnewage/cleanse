@@ -14,6 +14,7 @@ import type {
   ImportSource
 } from './types'
 import { extensionOf, isVideoFileName } from '../../shared/audioExtensions'
+import { CENSOR_SETTINGS_KEY, parseCensorSettings } from '../../shared/censorSettings'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
 import {
   track,
@@ -35,6 +36,7 @@ import UserMenu from './components/UserMenu'
 import UsageIndicator from './components/UsageIndicator'
 import PaywallModal from './components/PaywallModal'
 import FeedbackModal from './components/FeedbackModal'
+import SettingsModal from './components/SettingsModal'
 import UpdateModal from './components/UpdateModal'
 import TurboToggle from './components/TurboToggle'
 import DualPassToggle from './components/DualPassToggle'
@@ -638,13 +640,49 @@ function reducer(state: BatchAppState, action: BatchAppAction): BatchAppState {
 }
 
 function MainApp(): React.JSX.Element {
-  const [state, dispatch] = useReducer(reducer, initialState)
+  // The censor controls start from what the DJ last chose, not the factory defaults.
+  const [state, dispatch] = useReducer(reducer, initialState, (base): BatchAppState => {
+    let raw: string | null = null
+    try {
+      raw = localStorage.getItem(CENSOR_SETTINGS_KEY)
+    } catch { /* ignore */ }
+    const saved = parseCensorSettings(raw)
+    let customWords: string[] = []
+    try {
+      const parsed: unknown = JSON.parse(localStorage.getItem('cleanse-custom-words') ?? '[]')
+      if (Array.isArray(parsed)) customWords = parsed.filter((w): w is string => typeof w === 'string')
+    } catch { /* ignore parse errors */ }
+    return {
+      ...base,
+      customProfanityWords: customWords,
+      globalDefaultCensorType: saved.censorType,
+      crossfadeMs: saved.crossfadeMs,
+      paddingMs: saved.paddingMs
+    }
+  })
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        CENSOR_SETTINGS_KEY,
+        JSON.stringify({
+          censorType: state.globalDefaultCensorType,
+          crossfadeMs: state.crossfadeMs,
+          paddingMs: state.paddingMs
+        })
+      )
+    } catch { /* ignore quota errors */ }
+    // Debounced so dragging a slider doesn't flush on every step.
+    const flush = setTimeout(() => void window.electronAPI.flushStorage?.().catch(() => {}), 400)
+    return () => clearTimeout(flush)
+  }, [state.globalDefaultCensorType, state.crossfadeMs, state.paddingMs])
   const exportingRef = useRef(false)
   const generationRequestRef = useRef<number>(0)
   const [showPaywall, setShowPaywall] = useState(false)
   const [showFeedback, setShowFeedback] = useState(false)
   const [showHelp, setShowHelp] = useState(false)
   const [showCustomWords, setShowCustomWords] = useState(false)
+  const [showSettings, setShowSettings] = useState(false)
   const [updateState, setUpdateState] = useState<{
     show: boolean
     version: string
@@ -816,20 +854,15 @@ function MainApp(): React.JSX.Element {
     onSongReady: recordSongsReady
   })
 
-  // Load custom profanity words from localStorage
+  // Save custom profanity words to localStorage. They are loaded in the
+  // reducer's initializer above: loading them in an effect let this effect
+  // write an empty list first, which could wipe the saved words.
   useEffect(() => {
     try {
-      const saved = localStorage.getItem('cleanse-custom-words')
-      if (saved) {
-        const words = JSON.parse(saved) as string[]
-        if (Array.isArray(words)) dispatch({ type: 'SET_CUSTOM_WORDS', words })
-      }
-    } catch { /* ignore parse errors */ }
-  }, [])
-
-  // Save custom profanity words to localStorage
-  useEffect(() => {
-    localStorage.setItem('cleanse-custom-words', JSON.stringify(state.customProfanityWords))
+      localStorage.setItem('cleanse-custom-words', JSON.stringify(state.customProfanityWords))
+    } catch { /* ignore quota errors */ }
+    const flush = setTimeout(() => void window.electronAPI.flushStorage?.().catch(() => {}), 400)
+    return () => clearTimeout(flush)
   }, [state.customProfanityWords])
 
   // Listen for backend status updates
@@ -1551,6 +1584,18 @@ function MainApp(): React.JSX.Element {
               Custom Words{state.customProfanityWords.length > 0 ? ` (${state.customProfanityWords.length})` : ''}
             </button>
 
+            {/* Censor defaults */}
+            <button
+              onClick={() => {
+                track('screen_view', { screen_name: 'settings' })
+                setShowSettings(true)
+              }}
+              className="text-xs text-text-tertiary hover:text-text-primary transition-colors px-2 py-1 rounded hover:bg-muted"
+              title="Default censor, censor range and crossfade"
+            >
+              Settings
+            </button>
+
             {/* Theme toggle */}
             <ThemeToggle />
 
@@ -1734,6 +1779,18 @@ function MainApp(): React.JSX.Element {
 
       {/* Feedback modal */}
       <FeedbackModal isOpen={showFeedback} onClose={() => setShowFeedback(false)} />
+
+      <SettingsModal
+        isOpen={showSettings}
+        onClose={() => setShowSettings(false)}
+        censorType={state.globalDefaultCensorType}
+        onSetCensorType={handleSetGlobalCensorType}
+        crossfadeMs={state.crossfadeMs}
+        onSetCrossfadeMs={(ms) => dispatch({ type: 'SET_CROSSFADE_MS', ms })}
+        paddingMs={state.paddingMs}
+        onSetPaddingMs={(ms) => dispatch({ type: 'SET_PADDING_MS', ms })}
+        disabled={isProcessing}
+      />
 
       {/* Paywall modal */}
       <PaywallModal isOpen={showPaywall} onClose={() => setShowPaywall(false)} />
